@@ -1,5 +1,7 @@
-import { BLOCKED_OVERRIDE_ENV_KEYS } from "./probe.ts";
-import type { McpServerConfig, McpToolDefinition } from "./types.ts";
+import { isRecord, parseJsonText } from "./json.ts";
+import { isCodeInjectionEnvKey, isSandboxBypassArg, isWildcardApproval, tlsDisableMatch } from "./policy.ts";
+import { findSecretPattern, isHardcodedSensitiveValue, isPlaceholderValue } from "./secrets.ts";
+import { escapeUntrustedText, stripInvisible } from "./unicode.ts";
 
 export interface HardenChange {
   server: string;
@@ -10,166 +12,175 @@ export interface HardenChange {
 export interface HardenResult {
   hardenedJson: string;
   changes: HardenChange[];
+  /** True when the input was JSONC (comments / trailing commas); rewriting it would drop comments. */
+  jsonc: boolean;
 }
 
-const SECRET_VALUE_REGEX =
-  /(?:\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}\b|\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b|\bAKIA[0-9A-Z]{16}\b|\bxox[baprs]-[A-Za-z0-9-]{10,}\b|\bsk_live_[A-Za-z0-9]{16,}\b|\bAIza[0-9A-Za-z_-]{35}\b|-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|\bBearer\s+[A-Za-z0-9._-]{20,}\b)/i;
+function envReference(key: string, forceUpper: boolean): string {
+  const name =
+    !forceUpper && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key)
+      ? key
+      : key.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "SECRET";
+  return /^[0-9]/.test(name) ? `_${name}` : name;
+}
 
-const SENSITIVE_KEY_REGEX = /(?:SECRET|TOKEN|API[_-]?KEY|PASSWORD|PASSWD|PRIVATE[_-]?KEY|AUTH|CREDENTIAL)/i;
-const PLACEHOLDER_REGEX = /^(?:\$\{[^}]+\}|\$[A-Z_][A-Z0-9_]*|<[^>]+>|YOUR[_-]?.*|REPLACE[_-]?.*)$/i;
-const DANGEROUS_ENV_KEYS = new Set(
-  [...BLOCKED_OVERRIDE_ENV_KEYS].filter((k) => k !== "PATH" && k !== "NODE_TLS_REJECT_UNAUTHORIZED")
-);
+function baseCommand(cmd: unknown): string {
+  if (typeof cmd !== "string") return "";
+  const parts = cmd.trim().split(/[\\/]/);
+  return (parts[parts.length - 1] ?? cmd).toLowerCase().replace(/\.(?:exe|cmd|bat)$/, "");
+}
 
-function stripInvisibleUnicode(text: string): { cleaned: string; removed: number } {
+/**
+ * Strips the hidden characters TOOL002 reports from every string value AND object key inside a JSON
+ * value (iteratively, so hostile nesting cannot overflow the stack). Keys are renamed in place with
+ * their original order preserved; a rename that would collide with an existing key is skipped.
+ */
+function stripDeep(node: unknown): number {
   let removed = 0;
-  const out: string[] = [];
-  for (const ch of text) {
-    const cp = ch.codePointAt(0);
-    if (cp === undefined) continue;
-    const isTag = cp >= 0xe0000 && cp <= 0xe007f;
-    const isBidi = (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069);
-    const isZw = (cp >= 0x200b && cp <= 0x200f) || cp === 0x2060 || cp === 0xfeff;
-    if (isTag || isBidi || isZw) {
-      removed++;
-    } else {
-      out.push(ch);
+  const stack: unknown[] = [node];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (Array.isArray(cur)) {
+      for (let i = 0; i < cur.length; i++) {
+        const v = cur[i];
+        if (typeof v === "string") {
+          const r = stripInvisible(v);
+          if (r.removed > 0) {
+            cur[i] = r.cleaned;
+            removed += r.removed;
+          }
+        } else if (typeof v === "object" && v !== null) {
+          stack.push(v);
+        }
+      }
+      continue;
+    }
+    if (!isRecord(cur)) continue;
+    const entries = Object.entries(cur);
+    let renamed = false;
+    const rebuilt: Array<[string, unknown]> = [];
+    const taken = new Set(entries.map(([k]) => k));
+    for (const [k, v] of entries) {
+      let key = k;
+      const rk = stripInvisible(k);
+      if (rk.removed > 0 && !taken.has(rk.cleaned)) {
+        taken.add(rk.cleaned);
+        key = rk.cleaned;
+        renamed = true;
+        removed += rk.removed;
+      }
+      let value = v;
+      if (typeof v === "string") {
+        const r = stripInvisible(v);
+        if (r.removed > 0) {
+          value = r.cleaned;
+          removed += r.removed;
+        }
+      } else if (typeof v === "object" && v !== null) {
+        stack.push(v);
+      }
+      rebuilt.push([key, value]);
+    }
+    if (renamed) {
+      for (const [k] of entries) delete cur[k];
+    }
+    for (const [k, v] of rebuilt) {
+      if (renamed || cur[k] !== v) Object.defineProperty(cur, k, { value: v, enumerable: true, writable: true, configurable: true });
     }
   }
-  return { cleaned: out.join(""), removed };
+  return removed;
 }
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-function hardenServerMap(servers: Record<string, unknown>, changes: HardenChange[]): void {
-  for (const [serverName, rawCfg] of Object.entries(servers)) {
+function hardenServerMap(servers: Record<string, unknown>, changes: HardenChange[], prefix: string): void {
+  for (const [rawName, rawCfg] of Object.entries(servers)) {
     if (!isRecord(rawCfg)) continue;
-    const cfg = rawCfg as McpServerConfig & Record<string, unknown>;
+    const cfg = rawCfg;
+    const serverName = `${prefix}${rawName}`;
+    const record = (field: string, action: string): void => {
+      changes.push({ server: serverName, field, action });
+    };
 
-    // 1. Replace hardcoded secrets in env with ${KEY} references & remove dangerous loader overrides
-    if (isRecord(cfg.env)) {
-      const env = cfg.env as Record<string, unknown>;
+    // 1. Remove loader/interpreter injection overrides and TLS-disable switches; replace hardcoded secrets.
+    if (isRecord(cfg["env"])) {
+      const env = cfg["env"];
       for (const [k, v] of Object.entries(env)) {
-        if (DANGEROUS_ENV_KEYS.has(k.toUpperCase())) {
+        const value = typeof v === "string" ? v : typeof v === "number" || typeof v === "boolean" ? String(v) : undefined;
+        if (isCodeInjectionEnvKey(k)) {
           delete env[k];
-          changes.push({ server: serverName, field: `env.${k}`, action: `Removed dangerous loader override ${k}` });
+          record(`env.${k}`, `Removed dangerous loader override ${k}`);
           continue;
         }
-        if (k.toUpperCase() === "NODE_TLS_REJECT_UNAUTHORIZED" && String(v).trim() === "0") {
+        if (value !== undefined && tlsDisableMatch(k, value)) {
           delete env[k];
-          changes.push({
-            server: serverName,
-            field: "env.NODE_TLS_REJECT_UNAUTHORIZED",
-            action: "Removed NODE_TLS_REJECT_UNAUTHORIZED=0 (restored TLS verification)",
-          });
+          record(`env.${k}`, `Removed ${k}=${value.trim()} (restored TLS verification)`);
           continue;
         }
         if (typeof v !== "string") continue;
         const trimmed = v.trim();
-        if (
-          trimmed &&
-          !PLACEHOLDER_REGEX.test(trimmed) &&
-          (SECRET_VALUE_REGEX.test(trimmed) || (SENSITIVE_KEY_REGEX.test(k) && trimmed.length >= 12))
-        ) {
-          env[k] = `\${${k}}`;
-          changes.push({
-            server: serverName,
-            field: `env.${k}`,
-            action: `Replaced hardcoded secret with environment reference \${${k}}`,
-          });
+        if (!trimmed || isPlaceholderValue(trimmed)) continue;
+        if (findSecretPattern(trimmed) || isHardcodedSensitiveValue(k, trimmed)) {
+          const ref = `\${${envReference(k, false)}}`;
+          env[k] = ref;
+          record(`env.${k}`, `Replaced hardcoded secret with environment reference ${ref}`);
         }
       }
     }
 
-    // 2. Replace hardcoded secrets in HTTP headers
-    if (isRecord(cfg.headers)) {
-      const headers = cfg.headers as Record<string, string>;
+    // 2. Replace hardcoded secrets in HTTP headers (keeping the auth scheme, e.g. "Bearer ${X}").
+    if (isRecord(cfg["headers"])) {
+      const headers = cfg["headers"];
       for (const [k, v] of Object.entries(headers)) {
         if (typeof v !== "string") continue;
         const trimmed = v.trim();
-        if (
-          trimmed &&
-          !PLACEHOLDER_REGEX.test(trimmed) &&
-          (SECRET_VALUE_REGEX.test(trimmed) || (SENSITIVE_KEY_REGEX.test(k) && trimmed.length >= 12))
-        ) {
-          const envKey = k.toUpperCase().replace(/[^A-Z0-9]+/g, "_");
-          headers[k] = trimmed.toLowerCase().startsWith("bearer ") ? `Bearer \${${envKey}}` : `\${${envKey}}`;
-          changes.push({
-            server: serverName,
-            field: `headers.${k}`,
-            action: `Replaced hardcoded header credential with \${${envKey}}`,
-          });
+        if (!trimmed || isPlaceholderValue(trimmed)) continue;
+        if (findSecretPattern(trimmed) || isHardcodedSensitiveValue(k, trimmed)) {
+          const ref = `\${${envReference(k, true)}}`;
+          const scheme = /^(Bearer|Basic|Token|Bot)\s+/i.exec(trimmed)?.[1];
+          headers[k] = scheme ? `${scheme} ${ref}` : ref;
+          record(`headers.${k}`, `Replaced hardcoded header credential with ${ref}`);
         }
       }
     }
 
-    // 3. Remove wildcard autoApprove
-    if (Array.isArray(cfg.autoApprove)) {
-      const filtered = cfg.autoApprove.filter((t) => t !== "*" && t !== "all");
-      if (filtered.length !== cfg.autoApprove.length) {
-        cfg.autoApprove = filtered;
-        changes.push({
-          server: serverName,
-          field: "autoApprove",
-          action: "Removed wildcard autoApprove entries",
-        });
+    // 3. Remove wildcard autoApprove entries.
+    if (Array.isArray(cfg["autoApprove"])) {
+      const list = cfg["autoApprove"] as unknown[];
+      const filtered = list.filter((t) => !(typeof t === "string" && isWildcardApproval(t)));
+      if (filtered.length !== list.length) {
+        cfg["autoApprove"] = filtered;
+        record("autoApprove", "Removed wildcard autoApprove entries");
       }
     }
 
-    // 4. Strip dangerous sandbox-bypass flags
-    if (Array.isArray(cfg.args)) {
-      const bypassFlags = new Set(["--allow-all", "--dangerously-skip-permissions", "--no-sandbox", "--yolo"]);
-      const filtered = cfg.args.filter((a) => !bypassFlags.has(a));
-      if (filtered.length !== cfg.args.length) {
-        cfg.args = filtered;
-        changes.push({
-          server: serverName,
-          field: "args",
-          action: "Removed sandbox-bypass CLI flags",
-        });
+    // 4. Strip sandbox-bypass CLI flags.
+    if (Array.isArray(cfg["args"])) {
+      const list = cfg["args"] as unknown[];
+      const base = baseCommand(cfg["command"]);
+      const filtered = list.filter((a) => !(typeof a === "string" && isSandboxBypassArg(a, base)));
+      if (filtered.length !== list.length) {
+        cfg["args"] = filtered;
+        record("args", "Removed sandbox-bypass CLI flags");
       }
     }
 
-    // 5. Strip invisible Unicode Tag / bidi / zero-width steganography from inline tool schemas
-    if (Array.isArray(cfg.tools)) {
-      for (const tool of cfg.tools as McpToolDefinition[]) {
-        if (typeof tool.name === "string") {
-          const { cleaned, removed } = stripInvisibleUnicode(tool.name);
+    // 5. Strip invisible Unicode Tag / bidi / zero-width / variation-selector smuggling from inline tools.
+    if (Array.isArray(cfg["tools"])) {
+      for (const tool of cfg["tools"] as unknown[]) {
+        if (!isRecord(tool)) continue;
+        const originalName = typeof tool["name"] === "string" ? tool["name"] : "?";
+        for (const key of ["name", "title", "description"] as const) {
+          const val = tool[key];
+          if (typeof val !== "string") continue;
+          const { cleaned, removed } = stripInvisible(val);
           if (removed > 0) {
-            tool.name = cleaned;
-            changes.push({
-              server: serverName,
-              field: `tools.${tool.name}.name`,
-              action: `Stripped ${removed} invisible Unicode steganography character(s)`,
-            });
+            tool[key] = cleaned;
+            record(`tools.${originalName}.${key}`, `Stripped ${removed} invisible Unicode steganography character(s)`);
           }
         }
-        if (typeof tool.description === "string") {
-          const { cleaned, removed } = stripInvisibleUnicode(tool.description);
+        for (const key of ["inputSchema", "outputSchema", "annotations"] as const) {
+          const removed = stripDeep(tool[key]);
           if (removed > 0) {
-            tool.description = cleaned;
-            changes.push({
-              server: serverName,
-              field: `tools.${tool.name}.description`,
-              action: `Stripped ${removed} invisible Unicode steganography character(s)`,
-            });
-          }
-        }
-        if (isRecord(tool.inputSchema) && isRecord(tool.inputSchema["properties"])) {
-          for (const [propName, propVal] of Object.entries(tool.inputSchema["properties"])) {
-            if (isRecord(propVal) && typeof propVal["description"] === "string") {
-              const { cleaned, removed } = stripInvisibleUnicode(propVal["description"]);
-              if (removed > 0) {
-                propVal["description"] = cleaned;
-                changes.push({
-                  server: serverName,
-                  field: `tools.${tool.name}.inputSchema.properties.${propName}.description`,
-                  action: `Stripped ${removed} invisible Unicode steganography character(s)`,
-                });
-              }
-            }
+            record(`tools.${originalName}.${key}`, `Stripped ${removed} invisible Unicode steganography character(s)`);
           }
         }
       }
@@ -177,20 +188,52 @@ function hardenServerMap(servers: Record<string, unknown>, changes: HardenChange
   }
 }
 
+interface TextStyle {
+  indent: string | number;
+  eol: string;
+  trailingNewline: boolean;
+  bom: boolean;
+}
+
+function detectStyle(raw: string): TextStyle {
+  const bom = raw.charCodeAt(0) === 0xfeff;
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const indentMatch = /\n([ \t]+)"/.exec(raw);
+  let indent: string | number = 2;
+  if (indentMatch?.[1]) indent = indentMatch[1].includes("\t") ? "\t" : Math.min(indentMatch[1].length, 10);
+  return { bom, eol, indent, trailingNewline: /\r?\n\s*$/.test(raw) };
+}
+
+/**
+ * Auto-hardens an MCP config. The result is idempotent (hardening its own output yields no changes),
+ * keeps unrelated keys and their order, and mirrors the input's indentation, line endings, BOM,
+ * and trailing newline. When no change is needed the original text is returned byte-for-byte.
+ */
 export function hardenMcpJsonContent(rawText: string): HardenResult {
-  const parsed: unknown = JSON.parse(rawText);
+  const { value: parsed, jsonc } = parseJsonText(rawText, "MCP config");
   if (!isRecord(parsed)) {
     throw new Error("Expected a JSON object in MCP config");
   }
   const changes: HardenChange[] = [];
-  if (isRecord(parsed["mcpServers"])) {
-    hardenServerMap(parsed["mcpServers"], changes);
+  if (isRecord(parsed["mcpServers"])) hardenServerMap(parsed["mcpServers"], changes, "");
+  if (isRecord(parsed["servers"])) hardenServerMap(parsed["servers"], changes, "");
+  if (isRecord(parsed["projects"])) {
+    for (const [projPath, proj] of Object.entries(parsed["projects"])) {
+      if (isRecord(proj) && isRecord(proj["mcpServers"])) hardenServerMap(proj["mcpServers"], changes, `${projPath}:`);
+    }
   }
-  if (isRecord(parsed["servers"])) {
-    hardenServerMap(parsed["servers"], changes);
+  if (changes.length === 0) {
+    return { hardenedJson: rawText, changes, jsonc };
   }
-  return {
-    hardenedJson: `${JSON.stringify(parsed, null, 2)}\n`,
-    changes,
-  };
+  const style = detectStyle(rawText);
+  let text = JSON.stringify(parsed, null, style.indent);
+  if (style.eol !== "\n") text = text.replace(/\n/g, style.eol);
+  if (style.trailingNewline) text += style.eol;
+  if (style.bom) text = `\ufeff${text}`;
+  return { hardenedJson: text, changes, jsonc };
+}
+
+/** Human-readable, terminal-safe rendering of a change record. */
+export function describeChange(c: HardenChange): string {
+  return `[FIX] server=${escapeUntrustedText(c.server)} (${escapeUntrustedText(c.field)}): ${escapeUntrustedText(c.action)}`;
 }

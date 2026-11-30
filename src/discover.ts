@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { createDict, hasOwn, isRecord, parseJsonText, readTextFileBounded } from "./json.ts";
 import type { McpServerConfig, McpToolDefinition, ParsedMcpSource } from "./types.ts";
 
 export interface DiscoveryCandidate {
@@ -55,8 +56,12 @@ export function getDefaultDiscoveryCandidates(cwd: string = process.cwd()): Disc
   });
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function toStringMap(raw: Record<string, unknown>): Record<string, string> {
+  const out = createDict<string>();
+  for (const [k, v] of Object.entries(raw)) {
+    out[k] = typeof v === "string" ? v : typeof v === "object" && v !== null ? JSON.stringify(v) : String(v);
+  }
+  return out;
 }
 
 function normalizeServerConfig(raw: Record<string, unknown>): McpServerConfig {
@@ -65,22 +70,11 @@ function normalizeServerConfig(raw: Record<string, unknown>): McpServerConfig {
   if (Array.isArray(raw["args"])) {
     cfg.args = raw["args"].filter((a): a is string => typeof a === "string");
   }
-  if (isRecord(raw["env"])) {
-    const env: Record<string, string> = {};
-    for (const [k, v] of Object.entries(raw["env"])) {
-      env[k] = typeof v === "string" ? v : String(v);
-    }
-    cfg.env = env;
-  }
+  if (isRecord(raw["env"])) cfg.env = toStringMap(raw["env"]);
   if (typeof raw["url"] === "string") cfg.url = raw["url"];
   if (typeof raw["serverUrl"] === "string" && !cfg.url) cfg.url = raw["serverUrl"];
-  if (isRecord(raw["headers"])) {
-    const headers: Record<string, string> = {};
-    for (const [k, v] of Object.entries(raw["headers"])) {
-      headers[k] = typeof v === "string" ? v : String(v);
-    }
-    cfg.headers = headers;
-  }
+  if (typeof raw["httpUrl"] === "string" && !cfg.url) cfg.url = raw["httpUrl"];
+  if (isRecord(raw["headers"])) cfg.headers = toStringMap(raw["headers"]);
   if (typeof raw["transport"] === "string") cfg.transport = raw["transport"];
   if (typeof raw["type"] === "string" && !cfg.transport) cfg.transport = raw["type"];
   if (Array.isArray(raw["autoApprove"])) {
@@ -93,14 +87,19 @@ function normalizeServerConfig(raw: Record<string, unknown>): McpServerConfig {
   return cfg;
 }
 
-function normalizeTools(rawTools: unknown[]): McpToolDefinition[] {
+/** Normalizes MCP `Tool` objects from configs, static manifests, or live `tools/list` results. */
+export function normalizeTools(rawTools: unknown[]): McpToolDefinition[] {
   const out: McpToolDefinition[] = [];
   for (const item of rawTools) {
     if (!isRecord(item) || typeof item["name"] !== "string") continue;
     const def: McpToolDefinition = { name: item["name"] };
+    if (typeof item["title"] === "string") def.title = item["title"];
     if (typeof item["description"] === "string") def.description = item["description"];
     if (isRecord(item["inputSchema"])) {
       def.inputSchema = item["inputSchema"] as McpToolDefinition["inputSchema"];
+    }
+    if (isRecord(item["outputSchema"])) {
+      def.outputSchema = item["outputSchema"] as McpToolDefinition["outputSchema"];
     }
     if (isRecord(item["annotations"])) {
       def.annotations = item["annotations"];
@@ -110,40 +109,49 @@ function normalizeTools(rawTools: unknown[]): McpToolDefinition[] {
   return out;
 }
 
+export interface ParseOptions {
+  /** Receives non-fatal notes such as "parsed as JSONC". */
+  onWarning?: (message: string) => void;
+}
+
 export function parseMcpJsonContent(
   rawText: string,
   sourcePath: string,
-  clientHint = "Custom"
+  clientHint = "Custom",
+  options?: ParseOptions
 ): ParsedMcpSource {
-  const parsed: unknown = JSON.parse(rawText);
+  const { value: parsed, jsonc } = parseJsonText(rawText, sourcePath);
   if (!isRecord(parsed)) {
-    throw new Error(`Expected JSON object in ${sourcePath}`);
+    throw new Error(`Expected a JSON object at the top level of ${sourcePath}`);
   }
+  if (jsonc) options?.onWarning?.(`${sourcePath}: parsed as JSONC (comments or trailing commas removed)`);
 
-  const servers: Record<string, McpServerConfig> = {};
+  // Null-prototype map: a server literally named "__proto__", "constructor", or "toString" is audited
+  // like any other instead of being swallowed by Object.prototype.
+  const servers = createDict<McpServerConfig>();
   const standaloneTools: Array<{ server: string; tools: McpToolDefinition[] }> = [];
+  const addServer = (preferred: string, fallback: string, srv: Record<string, unknown>): void => {
+    let name = hasOwn(servers, preferred) ? fallback : preferred;
+    for (let n = 2; hasOwn(servers, name); n++) name = `${fallback}#${n}`;
+    servers[name] = normalizeServerConfig(srv);
+  };
 
-  // Standard Claude/Cursor/Windsurf/VS Code server maps
-  const serverMaps: unknown[] = [parsed["mcpServers"], parsed["servers"]];
+  // Standard Claude/Cursor/Windsurf/VS Code server maps. A file may legitimately be read by
+  // several clients, so both maps are audited and same-named entries are both kept.
+  for (const [mapKey, map] of [["mcpServers", parsed["mcpServers"]], ["servers", parsed["servers"]]] as const) {
+    if (!isRecord(map)) continue;
+    for (const [name, srv] of Object.entries(map)) {
+      if (isRecord(srv)) addServer(name, `${mapKey}:${name}`, srv);
+    }
+  }
 
   // Claude Code ~/.claude.json also stores per-project mcpServers under projects[path].mcpServers
   if (isRecord(parsed["projects"])) {
     for (const [projPath, projVal] of Object.entries(parsed["projects"])) {
       if (isRecord(projVal) && isRecord(projVal["mcpServers"])) {
         for (const [name, srv] of Object.entries(projVal["mcpServers"])) {
-          if (isRecord(srv)) {
-            servers[`${path.basename(projPath)}:${name}`] = normalizeServerConfig(srv);
-          }
+          if (isRecord(srv)) addServer(`${path.basename(projPath)}:${name}`, `${projPath}:${name}`, srv);
         }
-      }
-    }
-  }
-
-  for (const map of serverMaps) {
-    if (!isRecord(map)) continue;
-    for (const [name, srv] of Object.entries(map)) {
-      if (isRecord(srv)) {
-        servers[name] = normalizeServerConfig(srv);
       }
     }
   }
@@ -151,9 +159,7 @@ export function parseMcpJsonContent(
   // Support standalone tools/list JSON snapshots: { "server": "...", "tools": [...] }
   if (Array.isArray(parsed["tools"])) {
     const serverName =
-      typeof parsed["server"] === "string"
-        ? parsed["server"]
-        : path.basename(sourcePath, path.extname(sourcePath));
+      typeof parsed["server"] === "string" ? parsed["server"] : path.basename(sourcePath, path.extname(sourcePath));
     const tools = normalizeTools(parsed["tools"]);
     if (tools.length > 0) {
       standaloneTools.push({ server: serverName, tools });
@@ -163,8 +169,8 @@ export function parseMcpJsonContent(
   return { sourcePath, clientHint, servers, standaloneTools };
 }
 
-export function loadMcpFile(filePath: string, clientHint = "Custom"): ParsedMcpSource {
+export function loadMcpFile(filePath: string, clientHint = "Custom", options?: ParseOptions): ParsedMcpSource {
   const resolved = path.resolve(filePath);
-  const raw = fs.readFileSync(resolved, "utf8");
-  return parseMcpJsonContent(raw, resolved, clientHint);
+  const raw = readTextFileBounded(resolved);
+  return parseMcpJsonContent(raw, resolved, clientHint, options);
 }

@@ -2,6 +2,22 @@
 
 All notable changes to `mcp-audit` are documented in this file.
 
+## [1.0.0] - 2026-11-30
+### Added
+- **Dedicated v1.0.0 test suites (`node:test`):** Added adversarial rule-evasion coverage across all 21 rules (`test/rules-adversarial.test.ts`), benign real-world MCP false-positive corpus (`test/rules-benign.test.ts`), hostile local stdio & HTTP/SSE server tests (`test/probe-hostile.test.ts`), lockfile canonicalization/drift/prototype-safety tests (`test/lockfile.test.ts`), `fix` idempotency tests (`test/harden.test.ts`), SARIF 2.1.0 + Markdown/terminal escaping tests (`test/reporters.test.ts`), and compiled `dist/cli.js` end-to-end tests (`test/cli-e2e.test.ts`).
+- **Single-pass SARIF output flag (`--sarif-file <path>`):** Writes a SARIF 2.1.0 file alongside the normal report in one scan/probe pass so live servers are never probed twice.
+- **Dynamic versioning (`--version` / `-v`):** Reads version from `package.json` across CLI, probe `clientInfo`, and SARIF `tool.driver.version`.
+- **JSONC & BOM tolerance:** Discovers and scans VS Code-style JSONC configs (`//`, `/* */`, trailing commas) and UTF-8 BOM files; `fix --write` refuses to rewrite JSONC so user comments are never silently stripped.
+- **Tools pagination & protocol support:** Follows `tools/list` `nextCursor` pagination (bounded with cycle detection) over both stdio and Streamable-HTTP/SSE, sends `notifications/initialized`, and validates `MCP-Protocol-Version` / `Mcp-Session-Id`.
+
+### Fixed
+- **Live HTTP hostname probing (`src/probe.ts`):** Fixed custom DNS-pinned `lookup` to handle Node's `{ all: true }` Happy Eyeballs callback signature (previously threw `Invalid IP address: undefined` on hostname URLs).
+- **Hostile SSE & stdio resilience (`src/probe.ts`):** Stream-parses SSE incrementally (matching by JSON-RPC `id`, reassembling multi-line `data:` frames, stopping immediately on match), enforces byte/line/timeout caps, kills entire detached process groups (including grandchildren) on timeout/exit, blocks redirects, rejects credentialed URLs, and blocks `=`-smuggled environment variable keys.
+- **Rule bypasses & false positives (`src/rules/`):** Replaced recursive schema walking with a bounded iterative walk covering `anyOf`/`oneOf`/`allOf`/`$defs`/`definitions`/nested properties/annotations; added Unicode variation-selector stego decoding, NFKC/confusable normalization, word-token capability matching (`TOOL007`/`TOOL009`), registry-override detection (`MCP001`), arg/URL secret scanning & redaction (`MCP002`), and excluded `.env.example`/template suffixes from `TOOL003`.
+- **Prototype-pollution & fail-closed lockfile safety (`src/lockfile.ts`, `src/discover.ts`):** Switched server/tool maps to null-prototype objects and `Object.hasOwn` lookups so servers or tools named `__proto__`, `constructor`, or `toString` cannot bypass auditing or rug-pull verification; malformed or `null` lockfiles now fail closed; secrets in `args`/URLs are redacted before writing lockfiles.
+- **SARIF 2.1.0 & Markdown/terminal escaping (`src/reporters.ts`):** Added GitHub Code Scanning required fields (`help.text`, `partialFingerprints`, `defaultConfiguration`, `ruleIndex`, percent-encoded `%SRCROOT%` relative URIs), neutralized embedded SARIF links, escaped HTML/Markdown syntax in Step Summary tables, and escaped control/bidi characters in terminal output.
+- **CLI & `action.yml` hardening (`src/cli.ts`, `action.yml`):** Atomic permission-preserving writes for `fix --write` and `pin`, clean exit codes (`0`/`1`/`2`) with no unhandled stack traces or EPIPE crashes, sanitized JSON parse errors (no file-content echoing), and `action.yml` now uses `"$GITHUB_ACTION_PATH"` and single-pass `--sarif-file`.
+
 ## [0.5.0] - 2026-11-25
 ### Added
 - **Cross-server Toxic Flow / Lethal Trifecta detection (`TOOL009`):** Flags MCP sessions combining untrusted external-content readers, private local/data access, and outbound messaging/network sinks (bringing the rule engine to **21 built-in rules**).

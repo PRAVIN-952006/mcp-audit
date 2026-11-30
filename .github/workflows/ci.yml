@@ -16,6 +16,8 @@ jobs:
         node-version: [22, 24]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -23,7 +25,7 @@ jobs:
           node-version: ${{ matrix.node-version }}
 
       - name: Install devDependencies
-        run: npm install
+        run: npm ci
 
       - name: Typecheck (strict TypeScript)
         run: npm run typecheck
@@ -31,12 +33,33 @@ jobs:
       - name: Build dist/
         run: npm run build
 
-      - name: Run adversarial test suite
+      - name: Run full test suite
         run: npm test
 
-      - name: Smoke-test compiled CLI (demo + rules + SARIF)
+      - name: Smoke-test compiled CLI (version + rules + demo + SARIF)
         run: |
+          node dist/cli.js --version
           node dist/cli.js rules
-          node dist/cli.js demo
-          node dist/cli.js demo --format sarif > /tmp/demo.sarif
-          node -e "const s = JSON.parse(require('fs').readFileSync('/tmp/demo.sarif','utf8')); if (s.version !== '2.1.0' || s.runs[0].results.length < 5) process.exit(1); console.log('SARIF OK:', s.runs[0].results.length, 'findings');"
+          node dist/cli.js demo --sarif-file /tmp/demo.sarif
+          node -e "const s = JSON.parse(require('node:fs').readFileSync('/tmp/demo.sarif','utf8')); if (s.version !== '2.1.0' || s.runs[0].results.length < 5) process.exit(1); console.log('SARIF OK:', s.runs[0].results.length, 'findings');"
+
+      - name: Verify npm package tarball
+        run: npm pack --dry-run
+
+  action-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Self-test composite GitHub Action
+        uses: ./
+        with:
+          path: examples/hardened-mcp.json
+          fail-on: low
+          sarif-file: /tmp/action-smoke.sarif
+
+      - name: Verify Action SARIF output
+        run: |
+          node -e "const s = JSON.parse(require('node:fs').readFileSync('/tmp/action-smoke.sarif','utf8')); if (s.version !== '2.1.0' || !Array.isArray(s.runs[0].results)) process.exit(1); console.log('Action SARIF OK:', s.runs[0].results.length, 'findings');"

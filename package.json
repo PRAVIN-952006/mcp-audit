@@ -1,18 +1,27 @@
 {
   "name": "mcp-audit",
-  "version": "0.5.0",
+  "version": "1.0.0",
   "description": "Zero-dependency security scanner & cryptographic rug-pull detector for Model Context Protocol (MCP) server configs and tool schemas.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
-  "bin": {
-    "mcp-audit": "./dist/cli.js"
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
   },
-  "files": ["dist", "README.md", "LICENSE", "SECURITY.md"],
+  "bin": {
+    "mcp-audit": "dist/cli.js"
+  },
+  "files": ["dist/**/*.js", "dist/**/*.d.ts", "README.md", "LICENSE", "SECURITY.md", "CHANGELOG.md"],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc -p tsconfig.json",
     "prepare": "npm run build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "pretest": "npm run build",
     "test": "node --test test/*.test.ts",
     "demo": "node src/cli.ts demo"
   },
@@ -21,12 +30,16 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/PRAVIN-952006/mcp-audit.git"
+    "url": "git+https://github.com/PRAVIN-952006/mcp-audit.git"
   },
+  "bugs": {
+    "url": "https://github.com/PRAVIN-952006/mcp-audit/issues"
+  },
+  "homepage": "https://github.com/PRAVIN-952006/mcp-audit#readme",
   "engines": { "node": ">=22.18.0" },
   "dependencies": {},
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "typescript": "^5.7.2"
+    "typescript": "^5.9.3"
   }
 }

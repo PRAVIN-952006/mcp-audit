@@ -52,8 +52,12 @@ export interface McpJsonSchema {
 
 export interface McpToolDefinition {
   name: string;
+  /** MCP 2025-06-18 human-readable display name. */
+  title?: string;
   description?: string;
   inputSchema?: McpJsonSchema;
+  /** MCP 2025-06-18 structured output schema. */
+  outputSchema?: McpJsonSchema;
   annotations?: Record<string, unknown>;
 }
 

@@ -84,7 +84,7 @@ node src/cli.ts scan .cursor/mcp.json --format sarif > mcp-audit.sarif
 | `TOOL006` | MEDIUM | exfiltration | External webhook/tunnel or templated exfiltration URLs inside tool descriptions |
 | `TOOL007` | MEDIUM | schema | Unconstrained input schemas on destructive/exec/write tools |
 | `TOOL008` | LOW | tool-poisoning | Bloated descriptions (> 1,500 chars) risking hidden instructions below UI folds |
-| `TOOL009` | CRITICAL | toxic-flow | Cross-server lethal trifecta combining untrusted external input, local secret/file read, and outbound exfiltration sink |
+| `TOOL009` | HIGH | exfiltration | Cross-server lethal trifecta combining untrusted external input, local secret/file read, and outbound exfiltration sink |
 | `RUG001` | CRITICAL | rug-pull | Tool description or `inputSchema` SHA-256 hash mutated after lockfile pin |
 | `RUG002` | HIGH | rug-pull | Unpinned new server or tool added after lockfile pin |
 | `RUG003` | HIGH | rug-pull | Server `command`, `args`, `url`, or `env` keys drifted since lockfile pin |
@@ -95,30 +95,40 @@ node src/cli.ts scan .cursor/mcp.json --format sarif > mcp-audit.sarif
 ### GitHub Actions Integration (Drop-In Action)
 
 ```yaml
-- name: Audit MCP configs
-  uses: PRAVIN-952006/mcp-audit@v0.5.0 # or pin to a full 40-char commit SHA
-  with:
-    path: .cursor/mcp.json
-    fail-on: high
-    sarif-file: mcp-audit.sarif
+permissions:
+  contents: read
+  security-events: write
 
-- name: Upload SARIF to GitHub Security
-  if: always()
-  uses: github/codeql-action/upload-sarif@v3
-  with:
-    sarif_file: mcp-audit.sarif
+steps:
+  - uses: actions/checkout@v4
+
+  - name: Audit MCP configs
+    uses: PRAVIN-952006/mcp-audit@v1.0.0 # or pin to a full 40-char commit SHA
+    with:
+      path: .cursor/mcp.json
+      fail-on: high
+      sarif-file: mcp-audit.sarif
+
+  - name: Upload SARIF to GitHub Security
+    if: always()
+    uses: github/codeql-action/upload-sarif@v4
+    with:
+      sarif_file: mcp-audit.sarif
 ```
 
 ---
 
-### Development
+### Development & Verification
+
+Requires **Node.js `>=22.18.0`** (zero runtime dependencies).
 
 ```bash
-npm install
+npm ci
 npm run typecheck
 npm run build
 npm test
-npm run demo
+node dist/cli.js --version
+node dist/cli.js demo
 ```
 
 ### License

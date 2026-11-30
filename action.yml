@@ -26,6 +26,10 @@ inputs:
     description: "Optional output path to write a SARIF 2.1.0 report for GitHub Code Scanning."
     required: false
     default: ""
+  ignore:
+    description: "Optional comma-separated list of rule IDs to suppress (e.g. MCP001,TOOL008)."
+    required: false
+    default: ""
 
 runs:
   using: "composite"
@@ -43,6 +47,7 @@ runs:
         MCP_AUDIT_LOCKFILE: ${{ inputs.lockfile }}
         MCP_AUDIT_FAIL_ON: ${{ inputs.fail-on }}
         MCP_AUDIT_SARIF_FILE: ${{ inputs.sarif-file }}
+        MCP_AUDIT_IGNORE: ${{ inputs.ignore }}
       run: |
         CMD="scan"
         if [ "$MCP_AUDIT_PROBE" = "true" ]; then
@@ -59,11 +64,11 @@ runs:
         if [ -n "$MCP_AUDIT_FAIL_ON" ]; then
           ARGS+=("--fail-on" "$MCP_AUDIT_FAIL_ON")
         fi
-
-        if [ -n "$MCP_AUDIT_SARIF_FILE" ]; then
-          node "${{ github.action_path }}/src/cli.ts" "$CMD" "${ARGS[@]}" --format sarif > "$MCP_AUDIT_SARIF_FILE" || EXIT_CODE=$?
-          node "${{ github.action_path }}/src/cli.ts" "$CMD" "${ARGS[@]}" || true
-          exit "${EXIT_CODE:-0}"
-        else
-          node "${{ github.action_path }}/src/cli.ts" "$CMD" "${ARGS[@]}"
+        if [ -n "$MCP_AUDIT_IGNORE" ]; then
+          ARGS+=("--ignore" "$MCP_AUDIT_IGNORE")
         fi
+        if [ -n "$MCP_AUDIT_SARIF_FILE" ]; then
+          ARGS+=("--sarif-file" "$MCP_AUDIT_SARIF_FILE")
+        fi
+
+        node --disable-warning=ExperimentalWarning "$GITHUB_ACTION_PATH/src/cli.ts" "$CMD" "${ARGS[@]}"
