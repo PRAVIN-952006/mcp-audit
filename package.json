@@ -1,5 +1,5 @@
 {
-  "name": "mcp-audit",
+  "name": "@pravin-952006/mcp-audit",
   "version": "1.0.0",
   "description": "Zero-dependency security scanner & cryptographic rug-pull detector for Model Context Protocol (MCP) server configs and tool schemas.",
   "type": "module",
@@ -15,7 +15,14 @@
   "bin": {
     "mcp-audit": "dist/cli.js"
   },
-  "files": ["dist/**/*.js", "dist/**/*.d.ts", "README.md", "LICENSE", "SECURITY.md", "CHANGELOG.md"],
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.d.ts",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md",
+    "CHANGELOG.md"
+  ],
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
     "build": "npm run clean && tsc -p tsconfig.json",
@@ -25,7 +32,19 @@
     "test": "node --test test/*.test.ts",
     "demo": "node src/cli.ts demo"
   },
-  "keywords": ["mcp", "model-context-protocol", "security", "ai-security", "agent-security", "tool-poisoning", "prompt-injection", "rug-pull", "sarif", "static-analysis", "cli"],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "security",
+    "ai-security",
+    "agent-security",
+    "tool-poisoning",
+    "prompt-injection",
+    "rug-pull",
+    "sarif",
+    "static-analysis",
+    "cli"
+  ],
   "author": "Pravin G <PRAVIN-952006>",
   "license": "MIT",
   "repository": {
@@ -36,7 +55,9 @@
     "url": "https://github.com/PRAVIN-952006/mcp-audit/issues"
   },
   "homepage": "https://github.com/PRAVIN-952006/mcp-audit#readme",
-  "engines": { "node": ">=22.18.0" },
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "dependencies": {},
   "devDependencies": {
     "@types/node": "^22.10.0",
