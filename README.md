@@ -1,5 +1,7 @@
 # mcp-audit
 
+[[https://img.shields.io/badge/License-MIT-blue.svg]](LICENSE) [[https://img.shields.io/badge/dependencies-0-brightgreen.svg]](package.json) [[https://img.shields.io/badge/security%20rules-21-red.svg]](#built-in-rule-catalog) [[https://img.shields.io/badge/SARIF-2.1.0-purple.svg]](#github-actions-integration-drop-in-action) [[https://img.shields.io/badge/node-%3E%3D22.18-339933.svg]](package.json)
+
 **Zero-dependency security scanner, live stdio & Streamable-HTTP/SSE prober, and cryptographic rug-pull detector for Model Context Protocol (MCP) servers.**
 
 ![mcp-audit demo](assets/demo.svg)
@@ -22,30 +24,30 @@ AI coding agents and desktop assistants (Claude Desktop, Cursor, VS Code, Claude
 
 ---
 
-### Quick Start
+### Quick Start (No Clone Required)
 
 ```bash
 # 1. Run the built-in adversarial showcase (zero external files required)
-node src/cli.ts demo
+npx github:PRAVIN-952006/mcp-audit demo
 
 # 2. Auto-discover and audit all local MCP configs (Claude Desktop, Cursor, VS Code, Claude Code, Windsurf)
-node src/cli.ts scan
+npx github:PRAVIN-952006/mcp-audit scan
 
 # 3. Live-probe stdio MCP servers via JSON-RPC 2.0 tools/list and fail CI on HIGH+ findings
-node src/cli.ts probe .cursor/mcp.json --fail-on high
+npx github:PRAVIN-952006/mcp-audit probe .cursor/mcp.json --fail-on high
 
 # 4. Auto-harden hardcoded secrets, TLS bypasses, wildcard autoApprove & Unicode stego (dry-run by default)
-node src/cli.ts fix .cursor/mcp.json
-node src/cli.ts fix .cursor/mcp.json --write
+npx github:PRAVIN-952006/mcp-audit fix .cursor/mcp.json
+npx github:PRAVIN-952006/mcp-audit fix .cursor/mcp.json --write
 
 # 5. Pin SHA-256 hashes of live tool schemas (safe to commit to Git)
-node src/cli.ts pin .cursor/mcp.json --probe --out mcp-audit.lock.json
+npx github:PRAVIN-952006/mcp-audit pin .cursor/mcp.json --probe --out mcp-audit.lock.json
 
 # 6. Detect silent rug-pull mutations in CI or before launching your agent
-node src/cli.ts verify .cursor/mcp.json --probe --lockfile mcp-audit.lock.json
+npx github:PRAVIN-952006/mcp-audit verify .cursor/mcp.json --probe --lockfile mcp-audit.lock.json
 
 # 7. Export SARIF 2.1.0 for GitHub Code Scanning
-node src/cli.ts scan .cursor/mcp.json --format sarif > mcp-audit.sarif
+npx github:PRAVIN-952006/mcp-audit scan .cursor/mcp.json --format sarif > mcp-audit.sarif
 ```
 
 ---
