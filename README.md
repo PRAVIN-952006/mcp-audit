@@ -1,12 +1,12 @@
 # mcp-audit
 
-[[https://img.shields.io/badge/License-MIT-blue.svg]](LICENSE) [[https://img.shields.io/badge/dependencies-0-brightgreen.svg]](package.json) [[https://img.shields.io/badge/security%20rules-21-red.svg]](#built-in-rule-catalog) [[https://img.shields.io/badge/SARIF-2.1.0-purple.svg]](#github-actions-integration-drop-in-action) [[https://img.shields.io/badge/node-%3E%3D22.18-339933.svg]](package.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Dependencies: 0](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json) [![Security Rules: 21](https://img.shields.io/badge/security%20rules-21-red.svg)](#built-in-rule-catalog) [![SARIF 2.1.0](https://img.shields.io/badge/SARIF-2.1.0-purple.svg)](#github-actions-integration-drop-in-action) [![Node >=22.18](https://img.shields.io/badge/node-%3E%3D22.18-339933.svg)](package.json)
 
 **Zero-dependency security scanner, live stdio & Streamable-HTTP/SSE prober, and cryptographic rug-pull detector for Model Context Protocol (MCP) servers.**
 
 ![mcp-audit demo](assets/demo.svg)
 
-> **Empirical Ecosystem Check (Nov 2026):** Auditing parseable `README.md` install configs across top-starred public MCP servers on GitHub (`>1k` stars), **66.7% (8/12)** recommend unpinned ephemeral `npx -y` / `uvx` runners (`MCP001`)—meaning an upstream package takeover or silent tool-schema rug-pull executes on next restart. See the full reproducible table in [`docs/ECOSYSTEM_AUDIT.md`](docs/ECOSYSTEM_AUDIT.md).
+> **Empirical Ecosystem Check (Nov 2026):** Auditing parseable `README.md` install configs across the top 20 public MCP server repositories on GitHub (`>=3,500` stars), **80.0% (16/20)** recommend unpinned ephemeral `npx -y` / `uvx` runners (`MCP001`)—meaning an upstream package takeover or silent tool-schema rug-pull executes on next restart. See the full reproducible table in [`docs/ECOSYSTEM_AUDIT.md`](docs/ECOSYSTEM_AUDIT.md).
 
 AI coding agents and desktop assistants (Claude Desktop, Cursor, VS Code, Claude Code, Windsurf) load local and remote MCP servers directly from JSON configs—and inject every server's tool descriptions straight into the model's context window. `mcp-audit` catches **tool poisoning**, **invisible Unicode Tag steganography** (with automatic payload decoding), **cross-server tool shadowing**, **hardcoded credentials**, **over-privileged mounts**, and **silent rug-pull schema mutations** in milliseconds.
 
