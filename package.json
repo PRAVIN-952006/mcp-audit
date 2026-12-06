@@ -56,7 +56,7 @@
   },
   "homepage": "https://github.com/PRAVIN-952006/mcp-audit#readme",
   "engines": {
-    "node": ">=22.18.0"
+    "node": ">=20.0.0"
   },
   "dependencies": {},
   "devDependencies": {
