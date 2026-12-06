@@ -18,16 +18,16 @@
   <circle cx="22" cy="19" r="6" fill="#ff5f56"/>
   <circle cx="42" cy="19" r="6" fill="#ffbd2e"/>
   <circle cx="62" cy="19" r="6" fill="#27c93f"/>
-  <text x="450" y="23" text-anchor="middle" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5">mcp-audit v0.4.0 — Zero-Dependency MCP Security Scanner</text>
+  <text x="450" y="23" text-anchor="middle" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5">mcp-audit v1.0.0 — Zero-Dependency MCP Security Scanner</text>
 
   <!-- Command prompt -->
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="13">
     <text x="24" y="68" fill="#58a6ff" font-weight="700">$</text>
-    <text x="40" y="68" fill="#e6edf3">npx github:PRAVIN-952006/mcp-audit demo</text>
+    <text x="40" y="68" fill="#e6edf3">npx @pravin-952006/mcp-audit demo</text>
 
     <!-- Header banner -->
     <rect x="24" y="84" width="852" height="50" rx="6" fill="#161b22" stroke="#30363d" stroke-width="1"/>
-    <text x="38" y="105" fill="#e6edf3" font-weight="700">mcp-audit v0.4.0  ·  20 Built-in Rules  ·  0 Runtime Dependencies  ·  100% Offline</text>
+    <text x="38" y="105" fill="#e6edf3" font-weight="700">mcp-audit v1.0.0  ·  21 Built-in Rules  ·  0 Runtime Dependencies  ·  100% Offline</text>
     <text x="38" y="124" fill="#8b949e">Grade:</text>
     <text x="92" y="124" fill="#ff7b72" font-weight="700">F</text>
     <text x="112" y="124" fill="#8b949e">|  Risk Score:</text>
